@@ -5,6 +5,16 @@
 <p class="lead">{{ $plane->category ?? '—' }}</p>
 
 <dl class="row mb-0">
+    <dt class="col-sm-5">Добавил</dt>
+    <dd class="col-sm-7">
+        @if ($plane->user)
+            <a href="{{ route('users.planes', $plane->user->username) }}">{{ $plane->user->name }}</a>
+            <span class="text-body-secondary">{{ '@' . $plane->user->username }}</span>
+        @else
+            —
+        @endif
+    </dd>
+
     <dt class="col-sm-5">Бортовой номер</dt>
     <dd class="col-sm-7">{{ $plane->tail_number }}</dd>
 
