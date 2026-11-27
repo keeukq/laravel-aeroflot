@@ -1,11 +1,12 @@
-# Аэрофлот — самолётный парк (ЛР3, Laravel 12)
+# Аэрофлот — самолётный парк (ЛР4, Laravel 12)
 
 Учебный проект, вариант 12. Главная сущность — самолёт (фото, марка, модель, бортовой номер, крейсерская скорость и др.).
-Реализован полный CRUD: список карточек, просмотр в модальном окне, добавление, редактирование, удаление.
+В многопользовательском каталоге карточки самолётов принадлежат зарегистрированным пользователям.
 
 ## Что использовано
 
-- Laravel 12, SQLite, Eloquent (миграция, модель с мутатором и аксессорами, Soft Deletes, сидер)
+- Laravel 12, Laravel Breeze, SQLite, Eloquent и Soft Deletes
+- Политика `PlanePolicy`, проверки через Gate в контроллере и шаблонах, проверки через события модели
 - Resource-контроллер `PlaneController` и маршруты `Route::resource` в `routes/web.php`
 - Blade: общий шаблон `layouts/app`, страницы `planes/*`, одна форма `_form` для создания и редактирования
 - Валидация: HTML5 + Bootstrap (на клиенте) и `validate()` с правилами в контроллере (на сервере)
@@ -21,7 +22,7 @@ composer install
 cp .env.example .env
 php artisan key:generate
 touch database/database.sqlite
-php artisan migrate --seed
+php artisan migrate
 php artisan storage:link
 npm install
 npm run build
@@ -32,12 +33,37 @@ php artisan serve
 
 Для разработки (пересборка стилей и скриптов при изменении файлов) в отдельной вкладке терминала: `npm run watch`.
 
+## Лабораторная №4
+
+- `/register` и `/login` — регистрация и вход через Laravel Breeze.
+- `/planes` — самолёты текущего пользователя. `/users` — список пользователей со ссылками по `username`.
+- `/users/{username}/planes` — парк выбранного пользователя. Адрес `/users/id/{id}/planes` перенаправляет на ту же страницу.
+- Авторизованный пользователь может добавлять самолёты, редактировать и мягко удалять свои. Администратор может также редактировать и мягко удалять чужие, видеть удалённые записи, восстанавливать их и удалять окончательно.
+
+На чистой базе зарегистрируй пользователя до запуска `php artisan db:seed`. Примеры будут привязаны к первому пользователю. На существующей базе `php artisan migrate` сохраняет карточки. Для назначения владельца ранее созданным карточкам можно выполнить в Tinker:
+
+```php
+$owner = App\Models\User::where('username', 'pilot')->firstOrFail();
+App\Models\Plane::withTrashed()->whereNull('user_id')->update(['user_id' => $owner->id]);
+```
+
+Для назначения администратора после регистрации выполни в `php artisan tinker`:
+
+```php
+$admin = App\Models\User::where('username', 'fleet-admin')->firstOrFail();
+$admin->forceFill(['is_admin' => true])->save();
+```
+
+Проверки запускаются командой `php artisan test`.
+
 ## Структура
 
 | Путь | Что там |
 |---|---|
 | `database/migrations/*_create_planes_table.php` | таблица `planes` |
-| `app/Models/Plane.php` | модель |
+| `app/Models/Plane.php`, `app/Models/User.php` | модели, владельцы и события Eloquent |
+| `app/Policies/PlanePolicy.php` | права владельца и администратора |
+| `routes/auth.php` | вход, регистрация и выход |
 | `database/seeders/PlaneSeeder.php` | 5 самолётов + картинки из `database/seeders/images` |
 | `app/Http/Controllers/PlaneController.php` | CRUD, валидация, загрузка фото |
 | `resources/views/` | шаблоны Blade |
