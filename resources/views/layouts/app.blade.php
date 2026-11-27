@@ -40,13 +40,14 @@
 </nav>
 
 <main class="container my-4">
-    {{-- Сообщение об успешном действии (его кладёт в сессию контроллер через ->with('status', ...)) --}}
-    @if (session('status'))
-        <div class="alert alert-success alert-dismissible fade show" role="alert">
-            {{ session('status') }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Закрыть"></button>
-        </div>
-    @endif
+    @foreach (['status' => 'success', 'error' => 'danger'] as $key => $variant)
+        @if (session($key))
+            <div class="alert alert-{{ $variant }} alert-dismissible fade show" role="alert">
+                {{ session($key) }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Закрыть"></button>
+            </div>
+        @endif
+    @endforeach
 
     {{-- Сюда каждая страница вставляет своё содержимое --}}
     @yield('content')

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Plane;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -11,9 +12,12 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class PlaneController extends Controller
 {
+    private const TAIL_NUMBER_IN_USE = 'Этот бортовой номер уже используется активным самолётом.';
+
     private const NAME_CHARACTERS = '[\p{L}\p{M} .,ʼ’\x27\-]';
 
     private const NAME = '(?:\p{Lu}\. *)*[\p{Lu}\p{Lt}\p{Lo}][\p{Ll}\p{Lo}\p{M}]+(?:[ \-ʼ’\x27][\p{L}\p{M}]+)*';
@@ -68,7 +72,11 @@ class PlaneController extends Controller
         $data = $this->withMeasurementUnits($this->validatedData($request));
         $data['image'] = $this->saveImage($request->file('image'));
 
-        $request->user()->planes()->create($data);
+        try {
+            $request->user()->planes()->create($data);
+        } catch (UniqueConstraintViolationException) {
+            throw $this->tailNumberConflict($data['image']);
+        }
 
         return redirect()->route('planes.index')->with('status', 'Самолёт добавлен.');
     }
@@ -103,7 +111,11 @@ class PlaneController extends Controller
             unset($data['image']);
         }
 
-        $plane->update($this->withMeasurementUnits($data, $plane));
+        try {
+            $plane->update($this->withMeasurementUnits($data, $plane));
+        } catch (UniqueConstraintViolationException) {
+            throw $this->tailNumberConflict($data['image'] ?? null);
+        }
 
         if (isset($data['image'])) {
             $this->deleteUnusedImage($oldImage);
@@ -123,7 +135,15 @@ class PlaneController extends Controller
     public function restore(Plane $plane): RedirectResponse
     {
         Gate::authorize('restore', $plane);
-        $plane->restore();
+        try {
+            $plane->restore();
+        } catch (UniqueConstraintViolationException) {
+            return $this->redirectToOwner(
+                $plane,
+                'Самолёт не восстановлен. Бортовой номер ' . $plane->tail_number . ' уже используется активным самолётом.',
+                'error',
+            );
+        }
 
         return $this->redirectToOwner($plane, 'Самолёт восстановлен.');
     }
@@ -137,11 +157,11 @@ class PlaneController extends Controller
         return $this->redirectToOwner($plane, 'Самолёт удалён окончательно.');
     }
 
-    private function redirectToOwner(Plane $plane, string $status): RedirectResponse
+    private function redirectToOwner(Plane $plane, string $message, string $flashKey = 'status'): RedirectResponse
     {
         return ($plane->user
             ? redirect()->route('users.planes', $plane->user->username)
-            : redirect()->route('planes.index'))->with('status', $status);
+            : redirect()->route('planes.index'))->with($flashKey, $message);
     }
 
     // ---------- Вспомогательные методы ----------
@@ -276,7 +296,7 @@ class PlaneController extends Controller
                 'required',
                 'string',
                 'regex:/\A[A-Z0-9]{1,2}-[A-Z0-9]{3,5}\z/',
-                Rule::unique('planes', 'tail_number')->ignore($plane?->id),
+                Rule::unique('planes', 'tail_number')->withoutTrashed()->ignore($plane?->id),
             ],
             'cruise_speed' => ['required', 'integer', 'regex:/\A[0-9]+\z/', 'between:100,1500'],
             'commissioned_at' => [
@@ -377,7 +397,7 @@ class PlaneController extends Controller
             'date_format' => 'Поле «:attribute» должно быть датой.',
             'after_or_equal' => 'Дата ввода в эксплуатацию должна быть не раньше :date.',
             'before_or_equal' => 'Дата в поле «:attribute» не может быть в будущем.',
-            'unique' => 'Самолёт с таким бортовым номером уже есть.',
+            'tail_number.unique' => self::TAIL_NUMBER_IN_USE,
             'tail_number.regex' => 'Бортовой номер должен выглядеть как RA-73134.',
             'cruise_speed.regex' => 'Введите скорость цифрами.',
             'names.regex' => 'Укажите имена с заглавной буквы и разделите их запятыми. Например, Ю. Гагарин, Д. Лихачёв.',
@@ -450,6 +470,13 @@ class PlaneController extends Controller
         Storage::disk('public')->put($path, $contents);
 
         return $path;
+    }
+
+    private function tailNumberConflict(?string $newImage): ValidationException
+    {
+        $this->deleteUnusedImage($newImage);
+
+        return ValidationException::withMessages(['tail_number' => self::TAIL_NUMBER_IN_USE]);
     }
 
     private function deleteUnusedImage(?string $path): void

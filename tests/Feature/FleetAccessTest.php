@@ -99,6 +99,42 @@ class FleetAccessTest extends TestCase
         $plane->delete();
     }
 
+    public function test_a_soft_deleted_plane_releases_its_tail_number(): void
+    {
+        Storage::fake('public');
+        $owner = User::factory()->create(['username' => 'owner']);
+        $anotherOwner = User::factory()->create(['username' => 'second-owner']);
+        $admin = User::factory()->create();
+        $admin->forceFill(['is_admin' => true])->save();
+        $data = $this->planeData('RA-90888');
+        $original = $owner->planes()->create($data);
+
+        $this->actingAs($owner)->delete("/planes/{$original->id}")->assertRedirect('/users/owner/planes');
+        $this->assertSoftDeleted($original);
+
+        $this->actingAs($anotherOwner)->post('/planes', [
+            ...$data, 'image' => UploadedFile::fake()->image('replacement.png'),
+        ])->assertSessionHasNoErrors()->assertRedirect('/planes');
+        $replacement = Plane::where('tail_number', $original->tail_number)->sole();
+        $this->assertSame($anotherOwner->id, $replacement->user_id);
+        $this->assertDatabaseCount('planes', 2);
+
+        $this->post('/planes', [
+            ...$data, 'image' => UploadedFile::fake()->image('duplicate.png'),
+        ])->assertSessionHasErrors('tail_number');
+
+        $this->actingAs($admin)->patch("/planes/{$original->id}/restore")
+            ->assertRedirect('/users/owner/planes')
+            ->assertSessionHas('error', 'Самолёт не восстановлен. Бортовой номер RA-90888 уже используется активным самолётом.');
+        $this->assertSoftDeleted($original);
+        $this->get('/users/owner/planes')->assertSee('Самолёт не восстановлен.');
+
+        $this->delete("/planes/{$replacement->id}")->assertRedirect('/users/second-owner/planes');
+        $this->patch("/planes/{$original->id}/restore")->assertRedirect('/users/owner/planes');
+        $this->assertNotSoftDeleted($original);
+        $this->assertSoftDeleted($replacement);
+    }
+
     public function test_administrators_can_manage_planes_including_deleted_planes(): void
     {
         Storage::fake('public');

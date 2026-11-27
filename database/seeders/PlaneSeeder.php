@@ -114,7 +114,10 @@ class PlaneSeeder extends Seeder
                 $data['image'] = 'planes/' . $file;
             }
 
-            $plane = Plane::withTrashed()->firstOrNew(['tail_number' => $data['tail_number']]);
+            $plane = Plane::withTrashed()
+                ->orderByRaw('CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END')
+                ->orderBy('id')
+                ->firstOrNew(['tail_number' => $data['tail_number']]);
             $plane->fill($data);
             if ($plane->user_id === null && $owner) {
                 $plane->user()->associate($owner);
