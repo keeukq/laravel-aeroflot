@@ -12,6 +12,18 @@ use Illuminate\Validation\Rule;
 
 class PlaneController extends Controller
 {
+    private const NAME_CHARACTERS = '[\p{L}\p{M} .,ʼ’\x27\-]';
+
+    private const NAME = '(?:\p{Lu}\. *)*[\p{Lu}\p{Lt}\p{Lo}][\p{Ll}\p{Lo}\p{M}]+(?:[ \-ʼ’\x27][\p{L}\p{M}]+)*';
+
+    private const NAMES_PATTERN = self::NAME . '(?:, *' . self::NAME . ')*';
+
+    private const CABIN_CLASSES = ['C' => 'Бизнес', 'W' => 'Комфорт', 'Y' => 'Эконом'];
+
+    private const SEAT_COUNT_PATTERN = '[1-9][0-9]{0,2}';
+
+    private const CABIN_VARIANT = self::SEAT_COUNT_PATTERN . '[CWY](?: *\+ *' . self::SEAT_COUNT_PATTERN . '[CWY]){0,2}';
+
     // Список всех самолётов (карточки)
     public function index()
     {
@@ -23,18 +35,15 @@ class PlaneController extends Controller
     // Страница с пустой формой
     public function create()
     {
-        return view('planes.create', ['plane' => new Plane()]);
+        return view('planes.create', $this->formData(new Plane()));
     }
 
     // Сохранение нового самолёта
     public function store(Request $request): RedirectResponse
     {
-        $this->normalize($request);
+        $data = $this->validatedData($request);
 
-        // validate() проверяет данные; при ошибке сам вернёт назад на форму
-        // с сообщениями об ошибках и старыми значениями полей
-        $data = $request->validate($this->rules(), $this->messages(), $this->attributes());
-
+        $data = $this->withMeasurementUnits($data);
         $data['image'] = $this->saveImage($request->file('image'));
 
         Plane::create($data);
@@ -57,15 +66,13 @@ class PlaneController extends Controller
     // Страница с формой редактирования (та же форма, поля уже заполнены)
     public function edit(Plane $plane)
     {
-        return view('planes.edit', compact('plane'));
+        return view('planes.edit', $this->formData($plane));
     }
 
     // Сохранение изменений
     public function update(Request $request, Plane $plane): RedirectResponse
     {
-        $this->normalize($request);
-
-        $data = $request->validate($this->rules($plane), $this->messages(), $this->attributes());
+        $data = $this->validatedData($request, $plane);
 
         if ($request->hasFile('image')) {
             // Загрузили новое фото: старый файл удаляем, новый сохраняем
@@ -76,7 +83,7 @@ class PlaneController extends Controller
             unset($data['image']);
         }
 
-        $plane->update($data);
+        $plane->update($this->withMeasurementUnits($data, $plane));
 
         return redirect()->route('planes.index')->with('status', 'Изменения сохранены.');
     }
@@ -91,41 +98,225 @@ class PlaneController extends Controller
 
     // ---------- Вспомогательные методы ----------
 
-    // Приводим бортовой номер к единому виду ДО проверки,
-    // чтобы "ra-73134" и "RA-73134" считались одним и тем же номером
-    private function normalize(Request $request): void
+    private function formData(Plane $plane): array
     {
-        $request->merge([
-            'tail_number' => strtoupper(trim((string) $request->input('tail_number'))),
-        ]);
+        return [
+            'plane' => $plane,
+            ...$this->options($plane),
+            'measurements' => config('planes.measurements'),
+            'earliestCommissionedAt' => config('planes.earliest_commissioned_at'),
+            'attributes' => $this->attributes(),
+            'imageLimit' => $this->imageLimit(),
+            'nameCharacters' => self::NAME_CHARACTERS,
+            'namesPattern' => self::NAMES_PATTERN,
+            'cabinClasses' => self::CABIN_CLASSES,
+            'cabinVariants' => $this->cabinVariants($plane->cabin),
+            'seatCountPattern' => self::SEAT_COUNT_PATTERN,
+        ];
     }
 
-    // Правила проверки (Validation Rules)
+    private function options(?Plane $plane): array
+    {
+        $models = config('planes.models');
+        $choices = config('planes.choices');
+
+        if (filled($plane?->brand) && filled($plane?->model)) {
+            $models[$plane->brand] = array_values(array_unique([
+                ...($models[$plane->brand] ?? []),
+                $plane->model,
+            ]));
+        }
+
+        if ($plane) {
+            foreach ($choices as $field => $values) {
+                if ($plane->$field !== null && $plane->$field !== '' && !in_array($plane->$field, $values, true)) {
+                    $choices[$field][] = $plane->$field;
+                }
+            }
+        }
+
+        return compact('models', 'choices');
+    }
+
+    private function cabinVariants(?string $cabin): array
+    {
+        $variants = [];
+        $layout = preg_replace('/ \([A-Za-z0-9-]+\)\z/', '', $cabin ?? '');
+
+        $storedVariants = explode(' или ', $layout);
+        if (count($storedVariants) > 2) {
+            return [];
+        }
+
+        foreach ($storedVariants as $variant) {
+            if (!preg_match('/\A' . self::CABIN_VARIANT . '\z/', $variant)) {
+                return [];
+            }
+
+            preg_match_all('/(' . self::SEAT_COUNT_PATTERN . ')([CWY])/', $variant, $seats, PREG_SET_ORDER);
+            $counts = array_column($seats, 1, 2);
+            if (count($counts) !== count($seats)) {
+                return [];
+            }
+
+            $variants[] = array_replace(array_fill_keys(array_keys(self::CABIN_CLASSES), null), $counts);
+        }
+
+        return $variants;
+    }
+
+    private function cabinSeatRules(): array
+    {
+        $classes = implode(',', array_keys(self::CABIN_CLASSES));
+        $rules = [
+            'cabin_seats' => ['required', 'array:0,1'],
+            'cabin_seats.0' => ['required', 'array:' . $classes],
+            'cabin_seats.1' => ['sometimes', 'array:' . $classes],
+        ];
+
+        foreach ([0, 1] as $variant) {
+            foreach (array_keys(self::CABIN_CLASSES) as $class) {
+                $rules["cabin_seats.$variant.$class"] = ['nullable', 'regex:/\A' . self::SEAT_COUNT_PATTERN . '\z/'];
+            }
+        }
+
+        $rules['cabin_seats.0.Y'][] = 'required_without_all:cabin_seats.0.C,cabin_seats.0.W';
+
+        return $rules;
+    }
+
+    private function formatCabin(array $variants, ?string $previous): string
+    {
+        $counts = [];
+        $formatted = [];
+        foreach ([$variants[0], $variants[1] ?? []] as $variant) {
+            $variant = array_map(
+                fn ($seats) => $seats === null ? null : (string) $seats,
+                array_replace(array_fill_keys(array_keys(self::CABIN_CLASSES), null), $variant),
+            );
+            $parts = [];
+            foreach ($variant as $class => $seats) {
+                if ($seats !== null) {
+                    $parts[] = $seats . $class;
+                }
+            }
+
+            if ($parts !== []) {
+                $counts[] = $variant;
+                $formatted[] = implode(' + ', $parts);
+            }
+        }
+
+        return $previous !== null && $counts === $this->cabinVariants($previous)
+            ? $previous
+            : implode(' или ', $formatted);
+    }
+
+    private function normalize(Request $request): void
+    {
+        $tail = $request->input('tail_number');
+
+        if (is_string($tail)) {
+            $request->merge(['tail_number' => strtoupper(trim($tail))]);
+        }
+    }
+
     private function rules(?Plane $plane = null): array
     {
         return [
-            'brand' => ['required', 'string', 'max:50'],
-            'model' => ['required', 'string', 'max:50'],
-            // номер вида RA-73134, уникальный; при редактировании свою же запись не считаем
             'tail_number' => [
                 'required',
-                'regex:/^[A-Z0-9]{1,2}-[A-Z0-9]{3,5}$/',
+                'string',
+                'regex:/\A[A-Z0-9]{1,2}-[A-Z0-9]{3,5}\z/',
                 Rule::unique('planes', 'tail_number')->ignore($plane?->id),
             ],
-            'cruise_speed' => ['required', 'integer', 'between:100,1500'],
-            'commissioned_at' => ['nullable', 'date', 'before_or_equal:today'],
-            'category' => ['nullable', 'string', 'max:255'],
-            'length' => ['nullable', 'string', 'max:255'],
-            'wingspan' => ['nullable', 'string', 'max:255'],
-            'cabin' => ['nullable', 'string', 'max:255'],
-            'mtow' => ['nullable', 'string', 'max:255'],
-            'engine' => ['nullable', 'string', 'max:255'],
-            'altitude' => ['nullable', 'string', 'max:255'],
-            'flight_range' => ['nullable', 'string', 'max:255'],
-            'names' => ['nullable', 'string', 'max:255'],
-            // при создании фото обязательно, при редактировании — нет
-            'image' => [$plane ? 'nullable' : 'required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'cruise_speed' => ['required', 'integer', 'regex:/\A[0-9]+\z/', 'between:100,1500'],
+            'commissioned_at' => [
+                'bail',
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:' . config('planes.earliest_commissioned_at'),
+                'before_or_equal:today',
+            ],
+            'cabin' => [
+                'required',
+                'string',
+                'max:100',
+                'regex:/\A' . self::CABIN_VARIANT . '(?: или ' . self::CABIN_VARIANT . ')?\z/',
+            ],
+            'names' => ['required', 'string', 'max:255', 'regex:/\A' . self::NAMES_PATTERN . '\z/u'],
+            'image' => [filled($plane?->image) ? 'nullable' : 'required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:' . $this->imageLimit()],
         ];
+    }
+
+    private function validatedData(Request $request, ?Plane $plane = null): array
+    {
+        $this->normalize($request);
+        ['models' => $models, 'choices' => $choices] = $this->options($plane);
+        $brand = $request->input('brand');
+
+        $rules = $this->rules($plane);
+        $rules['brand'] = ['required', 'string', Rule::in(array_keys($models))];
+        $rules['model'] = ['required', 'string', Rule::in(is_string($brand) ? ($models[$brand] ?? []) : [])];
+
+        foreach ($choices as $field => $values) {
+            $rules[$field] = ['required', 'string', Rule::in($values)];
+        }
+
+        if ($request->exists('cabin_seats')) {
+            unset($rules['cabin']);
+            $rules += $this->cabinSeatRules();
+        } elseif ($plane?->cabin !== null && $request->input('cabin') === $plane->cabin) {
+            $rules['cabin'] = ['required', 'string', 'max:255'];
+        }
+
+        foreach (config('planes.measurements') as $field => $limits) {
+            $rules[$field] = ['bail', 'required', 'string', function ($attribute, $value, $fail) use ($limits, $plane) {
+                $previousValue = $value === $plane?->$attribute;
+                if ($previousValue && str_ends_with($value, ' ' . $limits['unit'])) {
+                    $value = substr($value, 0, -strlen(' ' . $limits['unit']));
+                    $value = str_replace(' ', '', $value);
+                }
+
+                if (!preg_match('/\A[0-9]{1,5}(?:[,.][0-9]{1,2})?\z/', $value)) {
+                    if (!$previousValue) {
+                        $fail('Введите число без единиц измерения, до двух знаков после запятой.');
+                    }
+
+                    return;
+                }
+
+                $number = (float) str_replace(',', '.', $value);
+                if ($number < $limits['min'] || $number > $limits['max']) {
+                    $fail("Введите значение от {$limits['min']} до {$limits['max']} {$limits['unit']}.");
+                }
+            }];
+        }
+
+        $data = $request->validate($rules, $this->messages(), $this->attributes());
+
+        if (isset($data['cabin_seats'])) {
+            $data['cabin'] = $this->formatCabin($data['cabin_seats'], $plane?->cabin);
+            unset($data['cabin_seats']);
+        }
+
+        return $data;
+    }
+
+    private function imageLimit(): int
+    {
+        return min(5120, intdiv(UploadedFile::getMaxFilesize(), 1024));
+    }
+
+    private function withMeasurementUnits(array $data, ?Plane $plane = null): array
+    {
+        foreach (config('planes.measurements') as $field => $limits) {
+            if (isset($data[$field]) && $data[$field] !== $plane?->$field) {
+                $data[$field] = str_replace('.', ',', $data[$field]) . ' ' . $limits['unit'];
+            }
+        }
+
+        return $data;
     }
 
     // Сообщения об ошибках по-русски (:attribute подставит название поля)
@@ -135,14 +326,25 @@ class PlaneController extends Controller
             'required' => 'Поле «:attribute» обязательно для заполнения.',
             'string' => 'Поле «:attribute» должно быть текстом.',
             'integer' => 'Поле «:attribute» должно быть целым числом.',
-            'date' => 'Поле «:attribute» должно быть датой.',
+            'date_format' => 'Поле «:attribute» должно быть датой.',
+            'after_or_equal' => 'Дата ввода в эксплуатацию должна быть не раньше :date.',
             'before_or_equal' => 'Дата в поле «:attribute» не может быть в будущем.',
             'unique' => 'Самолёт с таким бортовым номером уже есть.',
-            'regex' => 'Бортовой номер должен выглядеть так: RA-73134.',
+            'tail_number.regex' => 'Бортовой номер должен выглядеть как RA-73134.',
+            'cruise_speed.regex' => 'Введите скорость цифрами.',
+            'names.regex' => 'Укажите имена с заглавной буквы и разделите их запятыми. Например, Ю. Гагарин, Д. Лихачёв.',
+            'cabin_seats.array' => 'Проверьте состав вариантов компоновки.',
+            'cabin_seats.*.array' => 'Проверьте список классов в варианте компоновки.',
+            'cabin_seats.0.Y.required_without_all' => 'Укажите количество мест хотя бы в одном классе.',
+            'cabin_seats.*.*.regex' => 'Введите целое число от 1 до 999.',
+            'cabin.regex' => 'Укажите число мест и код класса, например 12C + 144Y.',
+            'in' => 'Выберите значение для поля «:attribute» из списка.',
+            'model.in' => 'Выберите модель указанной марки.',
             'image' => 'Файл должен быть картинкой.',
             'mimes' => 'Допустимые форматы картинки: jpg, png, webp.',
             'max.string' => 'Поле «:attribute» не длиннее :max символов.',
-            'max.file' => 'Картинка не больше 5 МБ.',
+            'max.file' => 'Размер фото не должен превышать :max КБ.',
+            'uploaded' => 'Не удалось загрузить фото. Проверьте размер файла.',
             'between.numeric' => 'Поле «:attribute» должно быть от :min до :max.',
         ];
     }

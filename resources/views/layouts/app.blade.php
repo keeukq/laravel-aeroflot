@@ -8,6 +8,7 @@
     <title>@yield('title', 'Аэрофлот — Самолётный парк')</title>
     {{-- Файлы, которые собрал Laravel Mix (лежат в public/) --}}
     <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+    @stack('styles')
 </head>
 <body>
 
