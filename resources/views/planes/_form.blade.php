@@ -158,7 +158,7 @@
 
     <div class="mt-4 d-flex gap-2">
         <button type="submit" class="btn btn-primary">{{ $plane->exists ? 'Сохранить' : 'Добавить' }}</button>
-        <a href="{{ route('planes.index') }}" class="btn btn-outline-secondary">Отмена</a>
+        <a href="{{ $plane->user ? route('users.planes', $plane->user->username) : route('planes.index') }}" class="btn btn-outline-secondary">Отмена</a>
     </div>
 </form>
 

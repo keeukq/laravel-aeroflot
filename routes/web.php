@@ -1,13 +1,23 @@
 <?php
 
 use App\Http\Controllers\PlaneController;
+use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
-// Главная страница сразу ведёт на список самолётов
 Route::redirect('/', '/planes');
 
-// Одна строка создаёт 7 маршрутов для CRUD:
-// GET /planes (index), GET /planes/create (create), POST /planes (store),
-// GET /planes/{plane} (show), GET /planes/{plane}/edit (edit),
-// PUT /planes/{plane} (update), DELETE /planes/{plane} (destroy)
-Route::resource('planes', PlaneController::class);
+Route::middleware('auth')->group(function () {
+    Route::get('/users', [PlaneController::class, 'users'])->name('users.index');
+    Route::get('/users/{user:username}/planes', [PlaneController::class, 'byUser'])->name('users.planes');
+    Route::get('/users/id/{user}/planes', function (User $user) {
+        return redirect()->route('users.planes', $user->username);
+    })->whereNumber('user')->name('users.planes.by-id');
+
+    Route::patch('/planes/{plane}/restore', [PlaneController::class, 'restore'])
+        ->withTrashed()->name('planes.restore');
+    Route::delete('/planes/{plane}/force', [PlaneController::class, 'forceDelete'])
+        ->withTrashed()->name('planes.force-delete');
+    Route::resource('planes', PlaneController::class)->withTrashed(['show']);
+});
+
+require __DIR__ . '/auth.php';

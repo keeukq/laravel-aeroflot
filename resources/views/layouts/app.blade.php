@@ -19,7 +19,23 @@
             <img src="{{ asset('images/aeroflot.png') }}" alt="Логотип Аэрофлот" class="site-logo">
             Аэрофлот
         </a>
-        <a class="btn btn-primary" href="{{ route('planes.create') }}">Добавить</a>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            @auth
+                <span class="text-white">{{ '@' . auth()->user()->username }}</span>
+                <a class="btn btn-sm btn-outline-light" href="{{ route('planes.index') }}">Мои самолёты</a>
+                <a class="btn btn-sm btn-outline-light" href="{{ route('users.index') }}">Пользователи</a>
+                @can('create', \App\Models\Plane::class)
+                    <a class="btn btn-sm btn-primary" href="{{ route('planes.create') }}">Добавить</a>
+                @endcan
+                <form method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button class="btn btn-sm btn-outline-light" type="submit">Выйти</button>
+                </form>
+            @else
+                <a class="btn btn-sm btn-outline-light" href="{{ route('login') }}">Войти</a>
+                <a class="btn btn-sm btn-primary" href="{{ route('register') }}">Регистрация</a>
+            @endauth
+        </div>
     </div>
 </nav>
 

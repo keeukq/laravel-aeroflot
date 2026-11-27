@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Plane;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -24,38 +26,57 @@ class PlaneController extends Controller
 
     private const CABIN_VARIANT = self::SEAT_COUNT_PATTERN . '[CWY](?: *\+ *' . self::SEAT_COUNT_PATTERN . '[CWY]){0,2}';
 
-    // Список всех самолётов (карточки)
-    public function index()
+    public function index(Request $request)
     {
-        $planes = Plane::orderBy('id')->get();
-
-        return view('planes.index', compact('planes'));
+        return $this->byUser($request, $request->user());
     }
 
-    // Страница с пустой формой
+    public function users(Request $request)
+    {
+        $users = User::query()
+            ->withCount(['planes' => function ($query) use ($request) {
+                if ($request->user()->is_admin) {
+                    $query->withTrashed();
+                }
+            }])
+            ->orderBy('username')
+            ->get();
+
+        return view('users.index', compact('users'));
+    }
+
+    public function byUser(Request $request, User $user)
+    {
+        $planes = $user->planes()
+            ->withTrashed($request->user()->is_admin)
+            ->orderBy('id')
+            ->get();
+
+        return view('planes.index', ['planes' => $planes, 'owner' => $user]);
+    }
+
     public function create()
     {
+        Gate::authorize('create', Plane::class);
+
         return view('planes.create', $this->formData(new Plane()));
     }
 
-    // Сохранение нового самолёта
     public function store(Request $request): RedirectResponse
     {
-        $data = $this->validatedData($request);
-
-        $data = $this->withMeasurementUnits($data);
+        Gate::authorize('create', Plane::class);
+        $data = $this->withMeasurementUnits($this->validatedData($request));
         $data['image'] = $this->saveImage($request->file('image'));
 
-        Plane::create($data);
+        $request->user()->planes()->create($data);
 
         return redirect()->route('planes.index')->with('status', 'Самолёт добавлен.');
     }
 
-    // Просмотр одного самолёта.
-    // Если запрос пришёл из JavaScript (окно Modal) — отдаём только кусок разметки.
-    // Если человек открыл адрес в браузере напрямую — отдаём целую страницу.
     public function show(Request $request, Plane $plane)
     {
+        Gate::authorize('view', $plane);
+
         if ($request->ajax()) {
             return view('planes._show', compact('plane'));
         }
@@ -63,37 +84,64 @@ class PlaneController extends Controller
         return view('planes.show', compact('plane'));
     }
 
-    // Страница с формой редактирования (та же форма, поля уже заполнены)
     public function edit(Plane $plane)
     {
+        Gate::authorize('update', $plane);
+
         return view('planes.edit', $this->formData($plane));
     }
 
-    // Сохранение изменений
     public function update(Request $request, Plane $plane): RedirectResponse
     {
+        Gate::authorize('update', $plane);
         $data = $this->validatedData($request, $plane);
+        $oldImage = $plane->image;
 
         if ($request->hasFile('image')) {
-            // Загрузили новое фото: старый файл удаляем, новый сохраняем
-            $this->deleteImage($plane->image);
             $data['image'] = $this->saveImage($request->file('image'));
         } else {
-            // Фото не меняли: не трогаем старое
             unset($data['image']);
         }
 
         $plane->update($this->withMeasurementUnits($data, $plane));
 
-        return redirect()->route('planes.index')->with('status', 'Изменения сохранены.');
+        if (isset($data['image'])) {
+            $this->deleteUnusedImage($oldImage);
+        }
+
+        return $this->redirectToOwner($plane, 'Изменения сохранены.');
     }
 
-    // Удаление. Из-за SoftDeletes строка не стирается, а помечается в deleted_at
     public function destroy(Plane $plane): RedirectResponse
     {
+        Gate::authorize('delete', $plane);
         $plane->delete();
 
-        return redirect()->route('planes.index')->with('status', 'Самолёт удалён.');
+        return $this->redirectToOwner($plane, 'Самолёт перемещён в удалённые.');
+    }
+
+    public function restore(Plane $plane): RedirectResponse
+    {
+        Gate::authorize('restore', $plane);
+        $plane->restore();
+
+        return $this->redirectToOwner($plane, 'Самолёт восстановлен.');
+    }
+
+    public function forceDelete(Plane $plane): RedirectResponse
+    {
+        Gate::authorize('forceDelete', $plane);
+        $plane->forceDelete();
+        $this->deleteUnusedImage($plane->image);
+
+        return $this->redirectToOwner($plane, 'Самолёт удалён окончательно.');
+    }
+
+    private function redirectToOwner(Plane $plane, string $status): RedirectResponse
+    {
+        return ($plane->user
+            ? redirect()->route('users.planes', $plane->user->username)
+            : redirect()->route('planes.index'))->with('status', $status);
     }
 
     // ---------- Вспомогательные методы ----------
@@ -404,9 +452,9 @@ class PlaneController extends Controller
         return $path;
     }
 
-    private function deleteImage(?string $path): void
+    private function deleteUnusedImage(?string $path): void
     {
-        if ($path) {
+        if ($path && !Plane::withTrashed()->where('image', $path)->exists()) {
             Storage::disk('public')->delete($path);
         }
     }

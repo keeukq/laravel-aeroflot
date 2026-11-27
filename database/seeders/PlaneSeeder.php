@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Plane;
+use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -99,6 +100,8 @@ class PlaneSeeder extends Seeder
             ],
         ];
 
+        $owner = User::orderBy('id')->first();
+
         foreach ($planes as $data) {
             // Картинки лежат в database/seeders/images (они попадают в git).
             // Копируем каждую в storage/app/public/planes — туда же потом будут падать загрузки.
@@ -111,9 +114,12 @@ class PlaneSeeder extends Seeder
                 $data['image'] = 'planes/' . $file;
             }
 
-            // updateOrCreate: если самолёт с таким номером есть — обновит, иначе создаст
-            // (поэтому сидер можно запускать повторно без дублей)
-            Plane::updateOrCreate(['tail_number' => $data['tail_number']], $data);
+            $plane = Plane::withTrashed()->firstOrNew(['tail_number' => $data['tail_number']]);
+            $plane->fill($data);
+            if ($plane->user_id === null && $owner) {
+                $plane->user()->associate($owner);
+            }
+            $plane->save();
         }
     }
 }

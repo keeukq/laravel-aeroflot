@@ -4,7 +4,10 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 
 class Plane extends Model
 {
@@ -23,6 +26,46 @@ class Plane extends Model
         'commissioned_at' => 'date',
         'cruise_speed' => 'integer',
     ];
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (Plane $plane): void {
+            if (self::checksUserPermissions()) {
+                Gate::authorize('create', Plane::class);
+                abort_unless($plane->user_id === Auth::id(), 403);
+            }
+        });
+
+        static::updating(function (Plane $plane): void {
+            if (self::checksUserPermissions()) {
+                abort_if($plane->isDirty('user_id'), 403);
+                Gate::authorize($plane->isDirty('deleted_at') ? 'restore' : 'update', $plane);
+            }
+        });
+
+        static::deleting(function (Plane $plane): void {
+            if (self::checksUserPermissions()) {
+                Gate::authorize($plane->isForceDeleting() ? 'forceDelete' : 'delete', $plane);
+            }
+        });
+
+        static::restoring(function (Plane $plane): void {
+            if (self::checksUserPermissions()) {
+                Gate::authorize('restore', $plane);
+            }
+        });
+    }
+
+    private static function checksUserPermissions(): bool
+    {
+        // Artisan выполняет миграции и заполнение без HTTP-пользователя.
+        return Auth::check() || !app()->runningInConsole();
+    }
 
     // МУТАТОР (срабатывает при записи): бортовой номер всегда в верхнем регистре
     protected function tailNumber(): Attribute
