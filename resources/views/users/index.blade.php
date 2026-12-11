@@ -12,9 +12,9 @@
                 <span>
                     {{ $user->name }}
                     <span class="text-body-secondary">{{ '@' . $user->username }}</span>
-                    @if ($user->is_admin)
-                        <span class="badge text-bg-dark">Администратор</span>
-                    @endif
+                    <span class="badge {{ $user->is_admin ? 'text-bg-dark' : 'text-bg-light' }}">
+                        {{ $user->is_admin ? 'Администратор' : 'Пользователь' }}
+                    </span>
                 </span>
                 <span class="text-body-secondary">Самолётов: {{ $user->planes_count }}</span>
             </a>

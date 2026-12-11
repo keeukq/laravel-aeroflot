@@ -56,6 +56,8 @@ $admin = App\Models\User::where('username', 'fleet-admin')->firstOrFail();
 $admin->forceFill(['is_admin' => true])->save();
 ```
 
+Команда `php artisan users:list` показывает ID, имена, ники и роли всех аккаунтов из базы.
+
 Проверки запускаются командой `php artisan test`.
 
 ## Структура
