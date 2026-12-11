@@ -60,3 +60,5 @@
     <dt class="col-sm-5">Имена самолётов</dt>
     <dd class="col-sm-7">{{ $plane->names ?? '—' }}</dd>
 </dl>
+
+@include('planes._comments')

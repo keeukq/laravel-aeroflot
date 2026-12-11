@@ -84,6 +84,7 @@ class PlaneController extends Controller
     public function show(Request $request, Plane $plane)
     {
         Gate::authorize('view', $plane);
+        $plane->loadMissing(['user', 'comments.user']);
 
         if ($request->ajax()) {
             return view('planes._show', compact('plane'));

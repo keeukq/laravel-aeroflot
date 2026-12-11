@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\PlaneCommentController;
 use App\Http\Controllers\PlaneController;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
@@ -17,6 +18,7 @@ Route::middleware('auth')->group(function () {
         ->withTrashed()->name('planes.restore');
     Route::delete('/planes/{plane}/force', [PlaneController::class, 'forceDelete'])
         ->withTrashed()->name('planes.force-delete');
+    Route::post('/planes/{plane}/comments', [PlaneCommentController::class, 'store'])->name('planes.comments.store');
     Route::resource('planes', PlaneController::class)->withTrashed(['show']);
 });
 

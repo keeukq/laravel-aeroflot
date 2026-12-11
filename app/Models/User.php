@@ -54,4 +54,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Plane::class);
     }
+
+    public function planeComments(): HasMany
+    {
+        return $this->hasMany(PlaneComment::class);
+    }
 }
