@@ -23,6 +23,7 @@
             @auth
                 <span class="text-white">{{ '@' . auth()->user()->username }}</span>
                 <a class="btn btn-sm btn-outline-light" href="{{ route('planes.index') }}">Мои самолёты</a>
+                <a class="btn btn-sm btn-outline-light" href="{{ route('planes.feed') }}">Лента друзей</a>
                 <a class="btn btn-sm btn-outline-light" href="{{ route('users.index') }}">Пользователи</a>
                 @can('create', \App\Models\Plane::class)
                     <a class="btn btn-sm btn-primary" href="{{ route('planes.create') }}">Добавить</a>

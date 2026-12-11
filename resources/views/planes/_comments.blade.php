@@ -2,11 +2,15 @@
     <h2 class="h5" id="comments-heading">Комментарии</h2>
 
     @forelse ($plane->comments as $comment)
-        <article class="border rounded-2 p-3 mb-2">
+        @php($fromFriend = $friendIds->has($comment->user_id))
+        <article class="border rounded-2 p-3 mb-2 {{ $fromFriend ? 'border-primary bg-primary-subtle' : '' }}">
             <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                 <a class="fw-semibold" href="{{ route('users.planes', $comment->user->username) }}">
                     {{ $comment->user->name }} {{ '@' . $comment->user->username }}
                 </a>
+                @if ($fromFriend)
+                    <span class="badge text-bg-primary">Друг</span>
+                @endif
                 <time class="text-body-secondary small" datetime="{{ $comment->created_at->toIso8601String() }}">
                     {{ $comment->created_at->format('d.m.Y H:i') }}
                 </time>

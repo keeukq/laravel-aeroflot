@@ -43,10 +43,24 @@ class PlaneController extends Controller
                     $query->withTrashed();
                 }
             }])
+            ->withExists(['friends as is_friend' => fn ($query) => $query->whereKey($request->user()->id)])
             ->orderBy('username')
             ->get();
 
         return view('users.index', compact('users'));
+    }
+
+    public function feed(Request $request)
+    {
+        $friendIds = $request->user()->friends()->select('users.id');
+        $planes = Plane::query()
+            ->whereIn('user_id', $friendIds)
+            ->with('user')
+            ->latest('created_at')
+            ->orderByDesc('id')
+            ->get();
+
+        return view('planes.feed', compact('planes'));
     }
 
     public function byUser(Request $request, User $user)
@@ -85,12 +99,13 @@ class PlaneController extends Controller
     {
         Gate::authorize('view', $plane);
         $plane->loadMissing(['user', 'comments.user']);
+        $friendIds = $request->user()->friends()->pluck('users.id')->flip();
 
         if ($request->ajax()) {
-            return view('planes._show', compact('plane'));
+            return view('planes._show', compact('plane', 'friendIds'));
         }
 
-        return view('planes.show', compact('plane'));
+        return view('planes.show', compact('plane', 'friendIds'));
     }
 
     public function edit(Plane $plane)
